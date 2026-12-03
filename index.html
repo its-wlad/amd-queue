@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Очередь АМД</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #ffffff);
+    --bg2: var(--tg-theme-secondary-bg-color, #f1f3f5);
+    --text: var(--tg-theme-text-color, #16191d);
+    --hint: var(--tg-theme-hint-color, #6b7280);
+    --accent: var(--tg-theme-button-color, #2f6fed);
+    --accent-text: var(--tg-theme-button-text-color, #ffffff);
+    --danger: #d64545;
+    --ok: #2e9d5b;
+    --line: color-mix(in srgb, var(--hint) 28%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg2);
+    color: var(--text);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    padding: 12px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+    padding-top: calc(12px + env(safe-area-inset-top, 0px));
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 520px; margin: 0 auto; display: grid; gap: 12px; }
+  h1 { font-size: 20px; margin: 4px 4px 0; font-weight: 700; }
+  .sub { margin: 0 4px; color: var(--hint); font-size: 14px; }
+
+  .panel { background: var(--bg); border-radius: 14px; padding: 16px; }
+
+  /* Главный элемент: кто сдаёт сейчас */
+  .now { padding: 20px 16px; }
+  .now .label { color: var(--hint); font-size: 14px; }
+  .now .who { font-size: 28px; line-height: 1.15; font-weight: 750; margin: 4px 0 2px; overflow-wrap: anywhere; }
+  .now .grp { color: var(--hint); }
+  .now.empty .who { color: var(--hint); font-weight: 600; font-size: 22px; }
+  .next { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; }
+  .next span { color: var(--hint); }
+
+  .field { display: grid; gap: 6px; margin-bottom: 10px; }
+  .field label { font-size: 14px; color: var(--hint); }
+  input[type=text] {
+    width: 100%; font: inherit; color: var(--text); background: var(--bg2);
+    border: 1px solid transparent; border-radius: 10px; padding: 11px 12px;
+  }
+  input[type=text]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 12px 16px;
+    background: var(--accent); color: var(--accent-text); cursor: pointer; width: 100%;
+  }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.ghost { background: transparent; color: var(--danger); font-weight: 500; padding: 10px; }
+  button.done { background: var(--ok); color: #fff; }
+  button.link { background: transparent; color: var(--hint); font-weight: 400; font-size: 14px; padding: 8px; text-decoration: underline; }
+  .stack { display: grid; gap: 6px; }
+
+  .status { font-size: 15px; margin: 0 0 10px; }
+  .status b { font-weight: 700; }
+
+  ol.queue { list-style: none; margin: 0; padding: 0; }
+  ol.queue li { display: grid; grid-template-columns: 28px 1fr; gap: 8px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
+  ol.queue li:first-child { border-top: 0; padding-top: 0; }
+  ol.queue .n { color: var(--hint); font-variant-numeric: tabular-nums; }
+  ol.queue .nm { overflow-wrap: anywhere; }
+  ol.queue .g { color: var(--hint); font-size: 14px; }
+  ol.queue li.me .nm { font-weight: 700; }
+  ol.queue li.cur .n { color: var(--ok); font-weight: 700; }
+
+  h2 { font-size: 15px; margin: 0 0 10px; font-weight: 650; }
+  .muted { color: var(--hint); font-size: 14px; margin: 0; }
+  .finished { font-size: 14px; color: var(--hint); display: grid; gap: 4px; }
+  .banner { background: #fff4e5; color: #6a4300; border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+  .banner code { background: rgba(0,0,0,.08); padding: 1px 5px; border-radius: 5px; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: no-preference) {
+    button { transition: transform .08s ease; }
+    button:active { transform: scale(.98); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>Очередь на АМД</h1>
+    <p class="sub">Список обновляется сам на всех устройствах</p>
+  </div>
+
+  <div id="cfgError" class="banner" hidden>
+    Firebase не настроен. Открой <code>index.html</code> и вставь свой <code>firebaseConfig</code> вместо значений-заглушек.
+  </div>
+  <div id="netError" class="banner" hidden></div>
+
+  <section class="panel now empty" id="now" aria-live="polite">
+    <div class="label">Сейчас сдаёт</div>
+    <div class="who" id="nowWho">Никого нет</div>
+    <div class="grp" id="nowGrp"></div>
+    <div class="next" id="nextBox" hidden><span>Следующий:</span> <b id="nextWho"></b></div>
+  </section>
+
+  <section class="panel" id="actions">
+    <!-- форма входа в очередь -->
+    <div id="joinBox" hidden>
+      <div class="field">
+        <label for="name">Имя</label>
+        <input type="text" id="name" maxlength="60" autocomplete="name" placeholder="Как тебя записать">
+      </div>
+      <div class="field">
+        <label for="group">Группа</label>
+        <input type="text" id="group" maxlength="20" placeholder="Например, АС-68">
+      </div>
+      <button id="joinBtn">Встать в очередь</button>
+    </div>
+
+    <!-- уже в очереди -->
+    <div id="mineBox" hidden>
+      <p class="status" id="mineStatus"></p>
+      <div class="stack">
+        <button class="done" id="finishBtn" hidden>Я закончил</button>
+        <button class="ghost" id="leaveBtn">Выйти из очереди</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>В очереди <span id="count" class="muted"></span></h2>
+    <ol class="queue" id="list"></ol>
+    <p class="muted" id="emptyMsg">Пока никто не записался.</p>
+    <div class="stack" id="skipBox" hidden>
+      <button class="link" id="skipBtn">Текущий ушёл, не отметившись — пропустить</button>
+    </div>
+  </section>
+
+  <section class="panel" id="doneBox" hidden>
+    <h2>Уже сдали</h2>
+    <div class="finished" id="doneList"></div>
+  </section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getFirestore, collection, addDoc, doc, updateDoc, deleteDoc,
+  onSnapshot, query, orderBy, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ====== 1. ВСТАВЬ СВОЙ КОНФИГ FIREBASE (Project settings → Your apps → Web) ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyBXfQMK5skr318_lQ-8KNNGriDdrzDryjA",
+  authDomain: "amd-eque.firebaseapp.com",
+  projectId: "amd-eque",
+  storageBucket: "amd-eque.firebasestorage.app",
+  messagingSenderId: "834963349675",
+  appId: "1:834963349675:web:765bb0627072562a22d7ee"
+};
+/* ================================================================================ */
+
+const COLLECTION = "queue_amd";
+const $ = (id) => document.getElementById(id);
+
+// --- Telegram ---
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+
+// --- идентификатор человека: Telegram id, а при открытии в обычном браузере — случайный id ---
+function getUid() {
+  if (tgUser && tgUser.id) return "tg" + tgUser.id;
+  try {
+    let id = localStorage.getItem("queue_uid");
+    if (!id) {
+      id = "web" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      localStorage.setItem("queue_uid", id);
+    }
+    return id;
+  } catch (e) { return "web" + Math.random().toString(36).slice(2, 12); }
+}
+const uid = getUid();
+
+// --- подстановка имени и группы ---
+function tgName() {
+  if (!tgUser) return "";
+  const full = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ").trim();
+  return full || (tgUser.username ? "@" + tgUser.username : "");
+}
+function load(key) { try { return localStorage.getItem(key) || ""; } catch (e) { return ""; } }
+function save(key, val) { try { localStorage.setItem(key, val); } catch (e) {} }
+$("name").value = load("queue_name") || tgName();
+$("group").value = load("queue_group");
+
+// --- Firebase ---
+if (firebaseConfig.apiKey.startsWith("ВСТАВЬ")) {
+  $("cfgError").hidden = false;
+  $("joinBtn").disabled = true;
+  throw new Error("Firebase config is not set");
+}
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const col = collection(db, COLLECTION);
+
+let entries = [];
+
+onSnapshot(
+  query(col, orderBy("createdAt", "asc")),
+  (snap) => {
+    $("netError").hidden = true;
+    entries = snap.docs.map((d) => {
+      const x = d.data({ serverTimestamps: "estimate" });
+      return { id: d.id, ...x };
+    });
+    render();
+  },
+  (err) => {
+    console.error(err);
+    $("netError").hidden = false;
+    $("netError").textContent = "Не удалось получить очередь. Проверь правила Firestore и интернет. (" + err.code + ")";
+  }
+);
+
+function render() {
+  const waiting = entries.filter((e) => e.status === "waiting");
+  const finished = entries.filter((e) => e.status !== "waiting");
+  const cur = waiting[0];
+  const next = waiting[1];
+  const mineIdx = waiting.findIndex((e) => e.uid === uid);
+  const mine = mineIdx >= 0 ? waiting[mineIdx] : null;
+
+  // кто сейчас сдаёт
+  $("now").classList.toggle("empty", !cur);
+  $("nowWho").textContent = cur ? cur.name : "Никого нет";
+  $("nowGrp").textContent = cur && cur.group ? cur.group : "";
+  $("nextBox").hidden = !next;
+  if (next) $("nextWho").textContent = next.name + (next.group ? " (" + next.group + ")" : "");
+
+  // мои действия
+  $("joinBox").hidden = !!mine;
+  $("mineBox").hidden = !mine;
+  if (mine) {
+    const isCur = mineIdx === 0;
+    $("finishBtn").hidden = !isCur;
+    if (isCur) {
+      $("mineStatus").innerHTML = "<b>Твоя очередь.</b> Когда сдашь, нажми «Я закончил».";
+    } else if (mineIdx === 1) {
+      $("mineStatus").innerHTML = "Ты <b>следующий</b>. Перед тобой 1 человек.";
+    } else {
+      $("mineStatus").innerHTML = "Твоё место: <b>" + (mineIdx + 1) + "</b>. Перед тобой " + mineIdx + " " + plural(mineIdx, "человек", "человека", "человек") + ".";
+    }
+  }
+
+  // список
+  const list = $("list");
+  list.textContent = "";
+  waiting.forEach((e, i) => {
+    const li = document.createElement("li");
+    if (e.uid === uid) li.classList.add("me");
+    if (i === 0) li.classList.add("cur");
+    const n = document.createElement("span");
+    n.className = "n"; n.textContent = i === 0 ? "▶" : String(i + 1);
+    const body = document.createElement("span");
+    const nm = document.createElement("span");
+    nm.className = "nm"; nm.textContent = e.name + (e.uid === uid ? " (ты)" : "");
+    body.appendChild(nm);
+    if (e.group) {
+      const g = document.createElement("span");
+      g.className = "g"; g.textContent = "  " + e.group;
+      body.appendChild(g);
+    }
+    li.append(n, body);
+    list.appendChild(li);
+  });
+  $("count").textContent = waiting.length ? "· " + waiting.length : "";
+  $("emptyMsg").hidden = waiting.length > 0;
+  $("skipBox").hidden = !(cur && cur.uid !== uid);
+
+  // уже сдали (последние 8)
+  $("doneBox").hidden = finished.length === 0;
+  const dl = $("doneList");
+  dl.textContent = "";
+  finished.slice(-8).reverse().forEach((e) => {
+    const row = document.createElement("div");
+    row.textContent = e.name + (e.group ? ", " + e.group : "") + (e.status === "skipped" ? " (пропущен)" : "");
+    dl.appendChild(row);
+  });
+}
+
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+// --- действия ---
+async function guard(btn, fn) {
+  btn.disabled = true;
+  try { await fn(); }
+  catch (err) {
+    console.error(err);
+    const msg = "Не получилось: " + (err.code || err.message);
+    if (tg && tg.showAlert) tg.showAlert(msg); else alert(msg);
+  }
+  finally { btn.disabled = false; }
+}
+
+$("joinBtn").addEventListener("click", () => guard($("joinBtn"), async () => {
+  const name = $("name").value.trim();
+  const group = $("group").value.trim();
+  if (!name) { $("name").focus(); return; }
+  if (entries.some((e) => e.uid === uid && e.status === "waiting")) return;
+  save("queue_name", name);
+  save("queue_group", group);
+  await addDoc(col, { name, group, uid, status: "waiting", createdAt: serverTimestamp() });
+}));
+
+$("finishBtn").addEventListener("click", () => guard($("finishBtn"), async () => {
+  const mine = entries.filter((e) => e.status === "waiting").find((e) => e.uid === uid);
+  if (!mine) return;
+  await updateDoc(doc(db, COLLECTION, mine.id), { status: "done", finishedAt: serverTimestamp() });
+}));
+
+$("leaveBtn").addEventListener("click", () => guard($("leaveBtn"), async () => {
+  const mine = entries.filter((e) => e.status === "waiting").find((e) => e.uid === uid);
+  if (!mine) return;
+  if (!confirm("Выйти из очереди?")) return;
+  await deleteDoc(doc(db, COLLECTION, mine.id));
+}));
+
+$("skipBtn").addEventListener("click", () => guard($("skipBtn"), async () => {
+  const cur = entries.filter((e) => e.status === "waiting")[0];
+  if (!cur) return;
+  if (!confirm("Пропустить «" + cur.name + "» и перейти к следующему?")) return;
+  await updateDoc(doc(db, COLLECTION, cur.id), { status: "skipped", finishedAt: serverTimestamp() });
+}));
+</script>
+</body>
+</html>
